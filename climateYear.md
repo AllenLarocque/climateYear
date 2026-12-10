@@ -1,7 +1,7 @@
 ---
 title: "climateYear Manual"
-subtitle: "v.0.1.0.9002"
-date: "Last updated: 2026-11-04"
+subtitle: "v.0.1.0.9003"
+date: "Last updated: 2026-12-10"
 output:
   bookdown::html_document2:
     toc: true
