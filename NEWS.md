@@ -1,5 +1,6 @@
 # climateYear (development version)
 
+* `climateData` now comes from its development branch (>= 3.0.0.9000, ClimateNA v7.70): the FireSense branch of climateData has nothing development lacks.
 * new parameter `yearSeed` (default `NA`). When set, every simulation year's climate year is drawn once, at the first `getClimate` event, from this seed and independently of the run's other random numbers, so runs with the same `yearSeed` and `samplingRange` (e.g. all study areas of one replicate) use the same climate year in each simulation year. It needs `samplingRange`, and the run stops, naming them, if a `samplingRange` year is not in its climate data. `NA` keeps the previous behaviour (a draw from the session's random numbers each year).
 * `getClimate` no longer stops when `projectedClimateRasters` is an empty list, as in an NRV run that asks for no projected years (`availableClimateYears()`).
 - The placeholder `projectedClimateRasters` made when none are supplied failed for any run longer than one year (`terra::rast(nlyrs = <vector>)`); it now has one layer per simulation year. The calendar-year check calls `climateData::checkCalendarYears()`, so `climateData` is in `reqdPkgs` (needs >= 2.2.3.9009).
