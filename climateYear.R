@@ -29,11 +29,14 @@ defineModule(sim, list(
     defineParameter(".useCache", "logical", FALSE, NA, NA,
                     "Should caching of events or module be used?"), 
     defineParameter("keepAvailableYears", "logical", FALSE, NA, NA,
-                    paste("With `samplingRange`: every simulation year that has climate data of its own (a",
-                          "historical or projected layer of that year) uses it, and only the other years (e.g.",
+                    paste("With `samplingRange` (whole years, no NA): every simulation year that has climate data",
+                          "of its own uses it (a layer of that year in every variable of the historical rasters,",
+                          "or else of the projected ones; the placeholder made when no projected rasters are",
+                          "supplied does not count), and only the other years (e.g.",
                           "those after a projection ends) are drawn from `samplingRange`. With `samplingRange =",
                           "2071:2100`, a run to 2200 uses each projected year to 2100 and draws later years from",
-                          "the projection's last 30 years. Works with and without `yearSeed`. FALSE: only years",
+                          "the projection's last 30 years. Works with and without `yearSeed`; with it, a drawn",
+                          "year does not depend on which other years have data. FALSE: only years",
                           "inside `samplingRange` use their own climate, as before")),
     defineParameter("samplingEndYear", "numeric", end(sim), NA, NA, 
                     desc = paste("if randomly sampling the year for a given climate,", 
@@ -94,12 +97,17 @@ doEvent.climateYear = function(sim, eventTime, eventType) {
     },
     getClimate = {
       availableYears <- availableClimateYears(sim$projectedClimateRasters, sim$historicalClimateRasters)
-     
+      ## keepAvailableYears: the years with data in every variable (no placeholder), which both keep
+      ## their own climate and are the only ones `samplingRange` may draw
+      keep <- keptYears(P(sim)$keepAvailableYears, sim$projectedClimateRasters,
+                        sim$historicalClimateRasters, mod$projectedPlaceholder)
+      if (isTRUE(P(sim)$keepAvailableYears)) availableYears <- paste0("year", keep)
+
       ## the climate rasters may come from another module, so they are first known here, not in Init
       if (!is.na(P(sim)$yearSeed) && is.null(mod$yearSequence)) {
         checkYearSeedRange(P(sim)$samplingRange, availableYears)
         mod$yearSequence <- yearSequence(start(sim):end(sim), P(sim)$samplingRange, P(sim)$yearSeed,
-                                         keep = keptYears(P(sim)$keepAvailableYears, availableYears))
+                                         keep = keep)
       }
       sim$climateYear <- if (is.null(mod$yearSequence)) {
         sampleYear(Time = time(sim), 
@@ -107,7 +115,7 @@ doEvent.climateYear = function(sim, eventTime, eventType) {
                    Starting = P(sim)$samplingStartYear,
                    Ending = P(sim)$samplingEndYear,
                    Range = P(sim)$samplingRange,
-                   Keep = keptYears(P(sim)$keepAvailableYears, availableYears))
+                   Keep = keep)
       } else {
         unname(mod$yearSequence[as.character(time(sim))])
       }
@@ -187,6 +195,7 @@ Init <- function(sim) {
    checkCalendarYears(start(sim), end(sim), module = "climateYear",
                       hint = "To draw random climate years on purpose, set `samplingRange`.")
  mod$yearSequence <- NULL ## drawn at the first getClimate event when `yearSeed` is set
+ checkKeepRange(P(sim)$keepAvailableYears, P(sim)$samplingRange)
 
  #make climateYearRecord
  sim$climateYearRecord <- data.table(simYear = numeric(0), climateYear = numeric(0)) 
@@ -255,16 +264,35 @@ checkYearSeedRange <- function(Range, Available) {
   invisible(TRUE)
 }
 
-## The years that keep their own climate whatever `samplingRange` is: the available years when
-## `keepAvailableYears` is TRUE, none otherwise.
-keptYears <- function(keepAvailable, Available) {
+## The years that keep their own climate whatever `samplingRange` is (`keepAvailableYears` TRUE; none
+## otherwise): those the source that would serve them has for every variable. As in getClimate, a year
+## in the first historical variable is served from the historical rasters, otherwise from the projected
+## ones. The placeholder projected rasters made when none are supplied (`placeholder`) hold no data.
+keptYears <- function(keepAvailable, projected, historical, placeholder = FALSE) {
   if (!isTRUE(keepAvailable)) return(numeric(0))
-  na.omit(as.numeric(gsub("[^0-9]", "", Available)))
+  if (isTRUE(placeholder)) projected <- NULL
+  inAll <- function(src, lyr) length(src) > 0L && all(vapply(src, function(x) lyr %in% names(x), logical(1)))
+  lyrs <- availableClimateYears(projected, historical)
+  ok <- vapply(lyrs, function(l) {
+    if (length(historical) && l %in% names(historical[[1]])) inAll(historical, l) else inAll(projected, l)
+  }, logical(1))
+  yrs <- suppressWarnings(as.numeric(sub("^year", "", lyrs[ok])))
+  yrs[!is.na(yrs)]
+}
+
+## With `keepAvailableYears`, an explicit `samplingRange` of whole years without NA.
+checkKeepRange <- function(keepAvailable, Range) {
+  if (!isTRUE(keepAvailable)) return(invisible(TRUE))
+  if (!length(Range) || anyNA(Range) || !is.numeric(Range) || any(Range != round(Range)))
+    stop("climateYear: `keepAvailableYears` needs `samplingRange` set to whole years without NA, got ",
+         deparse(Range))
+  invisible(TRUE)
 }
 
 ## The climate year of each simulation year in `simYears`, named by simulation year: a year in `Range`
 ## or in `keep` is its own climate year (as in `sampleYear()`), the others are drawn from `Range` with
-## `seed`.
+## `seed`. Every year outside `Range` gets its draw whether or not it is kept, so a year's draw does not
+## depend on which other years have data (runs with the same seed draw the same years where both draw).
 ## The draw uses a fixed RNG kind and puts the caller's RNG kind and `.Random.seed` back afterwards,
 ## so it neither depends on nor changes the run's random numbers.
 yearSequence <- function(simYears, Range, seed, keep = numeric(0)) {
@@ -281,8 +309,10 @@ yearSequence <- function(simYears, Range, seed, keep = numeric(0)) {
   set.seed(seed)
   
   years <- simYears
-  drawn <- !simYears %in% c(Range, keep)
+  drawn <- !simYears %in% Range
   years[drawn] <- Range[sample.int(length(Range), sum(drawn), replace = TRUE)]
+  kept <- simYears %in% keep
+  years[kept] <- simYears[kept]
   setNames(years, simYears)
 }
 
@@ -302,6 +332,8 @@ sampleYear <- function(Range, Starting, Ending, Time, Available, Keep = numeric(
   
   if (Time %in% Range || Time %in% Keep) {
     theYear <- Time
+  } else if (!length(Range)) {
+    stop("climateYear: no `samplingRange` year is in the climate data, so no year can be drawn for ", Time)
   } else {
     theYear <- Range[sample.int(length(Range), 1L)] ## `sample(Range)` samples 1:Range if length 1
   }
@@ -342,7 +374,8 @@ sampleYear <- function(Range, Starting, Ending, Time, Available, Keep = numeric(
   ## Init checks the run's times only against climate rasters the user supplied, not the placeholder below
   mod$climateSupplied <- suppliedElsewhere("projectedClimateRasters", sim) ||
     suppliedElsewhere("historicalClimateRasters", sim)
-  if (!suppliedElsewhere("projectedClimateRasters", sim)) {
+  mod$projectedPlaceholder <- !suppliedElsewhere("projectedClimateRasters", sim)
+  if (mod$projectedPlaceholder) {
     Range <- start(sim):end(sim)
     sim$projectedClimateRasters <- list("fooVar" = terra::rast(nlyrs = length(Range)))
     names(sim$projectedClimateRasters[[1]]) <- paste0("year",Range)
