@@ -107,6 +107,14 @@ test_that("keepAvailableYears: available years keep their own climate; only the 
   expect_identical(on[as.character(2011:2020)], off[as.character(2011:2020)])
 })
 
+test_that("yearSequence at defaults: the same sequence as before keepAvailableYears", {
+  yearSequence <- modFun("yearSequence")
+  expect_identical(yearSequence(2001:2012, 1990:1994, seed = 42L),
+                   c(`2001` = 1990L, `2002` = 1994L, `2003` = 1990L, `2004` = 1990L, `2005` = 1991L,
+                     `2006` = 1993L, `2007` = 1991L, `2008` = 1991L, `2009` = 1990L, `2010` = 1993L,
+                     `2011` = 1990L, `2012` = 1994L))
+})
+
 test_that("keepAvailableYears with yearSeed: a gap in the data does not move later draws", {
   yearSequence <- modFun("yearSequence")
   keptYears <- modFun("keptYears")
@@ -142,7 +150,7 @@ test_that("checkKeepRange: keepAvailableYears needs whole years without NA", {
 test_that("keepAvailableYears without yearSeed: sampleYear keeps an available year", {
   sampleYear <- modFun("sampleYear")
   avail <- paste0("year", 1990:2010)
-  set.seed(1)
+  withr::local_seed(1)
   expect_identical(sampleYear(Range = 2006:2010, Starting = NA, Ending = NA, Time = 2003, Available = avail,
                               Keep = 1990:2010), 2003)
   late <- replicate(20, sampleYear(Range = 2006:2010, Starting = NA, Ending = NA, Time = 2015,
@@ -193,6 +201,11 @@ test_that("keepAvailableYears in getClimate: projected years to the end of the d
            objects = list(historicalClimateRasters = list(CMD = mkStack(2001:2004))))
   expect_identical(as.numeric(h[simYear <= 2004, climateYear]), as.numeric(2001:2004))
   expect_true(all(h[simYear > 2004, climateYear] %in% 2001:2004))
+  ## a gap before the data end is drawn, with one message naming it
+  gapped <- list(projectedClimateRasters = list(CMD = mkStack(c(2001:2004, 2006:2010))))
+  expect_message(g <- run(list(samplingRange = 2008:2010, yearSeed = 5L, keepAvailableYears = TRUE), gapped),
+                 "simulation years 2005 ")
+  expect_true(g[simYear == 2005, climateYear] %in% 2008:2010)
   ## a malformed range stops at init
   expect_error(run(list(samplingRange = c(2008, NA), keepAvailableYears = TRUE)), "whole years without NA")
 })

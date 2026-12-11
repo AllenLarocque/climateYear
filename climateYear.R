@@ -36,13 +36,14 @@ defineModule(sim, list(
                           "those after a projection ends) are drawn from `samplingRange`. With `samplingRange =",
                           "2071:2100`, a run to 2200 uses each projected year to 2100 and draws later years from",
                           "the projection's last 30 years. Works with and without `yearSeed`; with it, a drawn",
-                          "year does not depend on which other years have data. FALSE: only years",
-                          "inside `samplingRange` use their own climate, as before")),
+                          "year does not depend on which other years have data. FALSE (default): only years",
+                          "inside `samplingRange` use their own climate.")),
     defineParameter("samplingEndYear", "numeric", end(sim), NA, NA, 
                     desc = paste("if randomly sampling the year for a given climate,", 
                                  "the simulation year at which to end this process, if applicable")),
     defineParameter("samplingRange", "numeric", NA, NA, NA, 
-                    "Vector giving years from which to sample. The default is all years ",
+                    "Vector giving years from which to sample; a simulation year inside it uses its own climate",
+                    "(see also `keepAvailableYears`). The default is all years ",
                     " in sort(unique(c(historicalClimateRaster, projectedClimateRasters)))"),
     defineParameter("samplingStartYear", "numeric", NA, NA, NA, 
                     desc = paste("if randomly sampling the year for a given climate,", 
@@ -50,7 +51,8 @@ defineModule(sim, list(
     defineParameter("yearSeed", "integer", NA_integer_, NA, NA,
                     paste("When set, every simulation year's climate year is drawn once, at the first `getClimate`",
                           "event, from this seed, independently of any other use of random numbers in the run: runs",
-                          "with the same `yearSeed` and `samplingRange` get the same sequence (e.g. all study areas",
+                          "with the same `yearSeed` and `samplingRange` (and, with `keepAvailableYears`, the same",
+                          "available years for the years they keep) get the same sequence (e.g. all study areas",
                           "of one replicate). Requires `samplingRange`, and every year in it must be available.",
                           "NA: draw each year from the session's random numbers, as before"))
   ),
@@ -101,7 +103,17 @@ doEvent.climateYear = function(sim, eventTime, eventType) {
       ## their own climate and are the only ones `samplingRange` may draw
       keep <- keptYears(P(sim)$keepAvailableYears, sim$projectedClimateRasters,
                         sim$historicalClimateRasters, mod$projectedPlaceholder)
-      if (isTRUE(P(sim)$keepAvailableYears)) availableYears <- paste0("year", keep)
+      if (isTRUE(P(sim)$keepAvailableYears)) {
+        availableYears <- paste0("year", keep)
+        if (is.null(mod$gapNoted)) {  ## once: years without data before the data end are drawn too
+          simYrs <- start(sim):end(sim)
+          gaps <- simYrs[!simYrs %in% c(P(sim)$samplingRange, keep) & length(keep) & simYrs < max(c(keep, -Inf))]
+          if (length(gaps))
+            message("climateYear: no climate data of their own for simulation years ", paste(gaps, collapse = ", "),
+                    " (before the data end, ", max(keep), "); they are drawn from `samplingRange` like the years after it")
+          mod$gapNoted <- TRUE
+        }
+      }
 
       ## the climate rasters may come from another module, so they are first known here, not in Init
       if (!is.na(P(sim)$yearSeed) && is.null(mod$yearSequence)) {
@@ -195,6 +207,7 @@ Init <- function(sim) {
    checkCalendarYears(start(sim), end(sim), module = "climateYear",
                       hint = "To draw random climate years on purpose, set `samplingRange`.")
  mod$yearSequence <- NULL ## drawn at the first getClimate event when `yearSeed` is set
+ mod$gapNoted <- NULL
  checkKeepRange(P(sim)$keepAvailableYears, P(sim)$samplingRange)
 
  #make climateYearRecord
