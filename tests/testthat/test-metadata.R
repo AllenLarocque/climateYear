@@ -38,7 +38,7 @@ test_that("parameters are the expected names", {
   md <- SpaDES.core::moduleMetadata(module = moduleName, path = modulePath)
   expect_identical(
     sort(md$parameters$paramName),
-    sort(c(".seed", ".studyAreaName", ".useCache", "samplingEndYear",
+    sort(c(".seed", ".studyAreaName", ".useCache", "keepAvailableYears", "samplingEndYear",
            "samplingRange", "samplingStartYear", "yearSeed"))
   )
 })
