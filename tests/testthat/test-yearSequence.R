@@ -80,3 +80,66 @@ test_that("yearSeed in getClimate: same climate years whatever years each run ha
   ## a range year missing from the data stops the run, naming it
   expect_error(run(mkProj(1995:1998), p), "1999")
 })
+
+test_that("keepAvailableYears: available years keep their own climate; only the others are drawn", {
+  yearSequence <- modFun("yearSequence")
+  keptYears <- modFun("keptYears")
+  avail <- paste0("year", 1990:2010)
+  ## off (the default): years outside the range are drawn, available or not
+  expect_length(keptYears(FALSE, avail), 0L)
+  off <- yearSequence(2001:2020, 2006:2010, seed = 3L, keep = keptYears(FALSE, avail))
+  expect_identical(off, yearSequence(2001:2020, 2006:2010, seed = 3L))
+  expect_true(all(off %in% 2006:2010))
+  ## on: 2001-2010 have data and keep it; 2011-2020 are drawn from the late window
+  on <- yearSequence(2001:2020, 2006:2010, seed = 3L, keep = keptYears(TRUE, avail))
+  expect_identical(unname(on[as.character(2001:2010)]), 2001:2010)
+  expect_true(all(on[as.character(2011:2020)] %in% 2006:2010))
+  ## the same seed gives the same late draws
+  expect_identical(on, yearSequence(2001:2020, 2006:2010, seed = 3L, keep = keptYears(TRUE, avail)))
+})
+
+test_that("keepAvailableYears without yearSeed: sampleYear keeps an available year", {
+  sampleYear <- modFun("sampleYear")
+  keptYears <- modFun("keptYears")
+  avail <- paste0("year", 1990:2010)
+  set.seed(1)
+  expect_identical(sampleYear(Range = 2006:2010, Starting = NA, Ending = NA, Time = 2003, Available = avail,
+                              Keep = keptYears(TRUE, avail)), 2003)
+  late <- replicate(20, sampleYear(Range = 2006:2010, Starting = NA, Ending = NA, Time = 2015,
+                                   Available = avail, Keep = keptYears(TRUE, avail)))
+  expect_true(all(late %in% 2006:2010))
+  ## off: an available year outside the range is drawn, as before
+  early <- replicate(20, sampleYear(Range = 2006:2010, Starting = NA, Ending = NA, Time = 2003, Available = avail))
+  expect_true(all(early %in% 2006:2010))
+})
+
+test_that("keepAvailableYears in getClimate: projected years to the end of the data, then the late window", {
+  skip_if_not_installed("SpaDES.core")
+  skip_if_not_installed("terra")
+  library(SpaDES.core)
+  library(data.table)
+
+  modDir <- normalizePath(file.path(testthat::test_path(), "..", ".."))
+  mp <- withr::local_tempdir()
+  file.copy(modDir, mp, recursive = TRUE)
+  file.rename(file.path(mp, basename(modDir)), file.path(mp, "climateYear"))
+  r <- terra::rast(nrows = 4, ncols = 4, nlyrs = 10, xmin = 0, xmax = 4, ymin = 0, ymax = 4, crs = "EPSG:3857")
+  terra::values(r) <- seq_len(terra::ncell(r) * 10)
+  names(r) <- paste0("year", 2001:2010)
+  run <- function(params) {
+    unlink(file.path(mp, "out"), recursive = TRUE)
+    sim <- simInit(
+      times = list(start = 2001, end = 2016), modules = "climateYear",
+      params = list(climateYear = c(params, list(.useCache = FALSE))),
+      objects = list(projectedClimateRasters = list(CMD = r)),
+      paths = list(modulePath = mp, inputPath = file.path(mp, "in"), outputPath = file.path(mp, "out"))
+    )
+    spades(sim, debug = FALSE)$climateYearRecord
+  }
+  rec <- run(list(samplingRange = 2008:2010, yearSeed = 5L, keepAvailableYears = TRUE))
+  expect_identical(as.numeric(rec[simYear <= 2010, climateYear]), as.numeric(2001:2010))
+  expect_true(all(rec[simYear > 2010, climateYear] %in% 2008:2010))
+  ## without keepAvailableYears, the years before the window are drawn from it, as before
+  old <- run(list(samplingRange = 2008:2010, yearSeed = 5L))
+  expect_true(all(old[simYear < 2008, climateYear] %in% 2008:2010))
+})

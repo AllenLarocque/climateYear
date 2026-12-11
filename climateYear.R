@@ -10,7 +10,7 @@ defineModule(sim, list(
   keywords = c(),
   authors = c(person(c("Ian", "Eddy", role = c("aut", "cre"), email = "ian.eddy@nrcan-rncan.gc.ca"))),
   childModules = character(0),
-  version = list(climateYear = "0.1.0.9003"),
+  version = list(climateYear = "0.1.0.9004"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   loadOrder = list(before = c("fireSense_dataPrepPredict")),
@@ -28,6 +28,13 @@ defineModule(sim, list(
                     "Named list of seeds to use for each event (names)."),
     defineParameter(".useCache", "logical", FALSE, NA, NA,
                     "Should caching of events or module be used?"), 
+    defineParameter("keepAvailableYears", "logical", FALSE, NA, NA,
+                    paste("With `samplingRange`: every simulation year that has climate data of its own (a",
+                          "historical or projected layer of that year) uses it, and only the other years (e.g.",
+                          "those after a projection ends) are drawn from `samplingRange`. With `samplingRange =",
+                          "2071:2100`, a run to 2200 uses each projected year to 2100 and draws later years from",
+                          "the projection's last 30 years. Works with and without `yearSeed`. FALSE: only years",
+                          "inside `samplingRange` use their own climate, as before")),
     defineParameter("samplingEndYear", "numeric", end(sim), NA, NA, 
                     desc = paste("if randomly sampling the year for a given climate,", 
                                  "the simulation year at which to end this process, if applicable")),
@@ -91,14 +98,16 @@ doEvent.climateYear = function(sim, eventTime, eventType) {
       ## the climate rasters may come from another module, so they are first known here, not in Init
       if (!is.na(P(sim)$yearSeed) && is.null(mod$yearSequence)) {
         checkYearSeedRange(P(sim)$samplingRange, availableYears)
-        mod$yearSequence <- yearSequence(start(sim):end(sim), P(sim)$samplingRange, P(sim)$yearSeed)
+        mod$yearSequence <- yearSequence(start(sim):end(sim), P(sim)$samplingRange, P(sim)$yearSeed,
+                                         keep = keptYears(P(sim)$keepAvailableYears, availableYears))
       }
       sim$climateYear <- if (is.null(mod$yearSequence)) {
         sampleYear(Time = time(sim), 
                    Available = availableYears,
                    Starting = P(sim)$samplingStartYear,
                    Ending = P(sim)$samplingEndYear,
-                   Range = P(sim)$samplingRange)
+                   Range = P(sim)$samplingRange,
+                   Keep = keptYears(P(sim)$keepAvailableYears, availableYears))
       } else {
         unname(mod$yearSequence[as.character(time(sim))])
       }
@@ -246,11 +255,19 @@ checkYearSeedRange <- function(Range, Available) {
   invisible(TRUE)
 }
 
+## The years that keep their own climate whatever `samplingRange` is: the available years when
+## `keepAvailableYears` is TRUE, none otherwise.
+keptYears <- function(keepAvailable, Available) {
+  if (!isTRUE(keepAvailable)) return(numeric(0))
+  na.omit(as.numeric(gsub("[^0-9]", "", Available)))
+}
+
 ## The climate year of each simulation year in `simYears`, named by simulation year: a year in `Range`
-## is its own climate year (as in `sampleYear()`), the others are drawn from `Range` with `seed`.
+## or in `keep` is its own climate year (as in `sampleYear()`), the others are drawn from `Range` with
+## `seed`.
 ## The draw uses a fixed RNG kind and puts the caller's RNG kind and `.Random.seed` back afterwards,
 ## so it neither depends on nor changes the run's random numbers.
-yearSequence <- function(simYears, Range, seed) {
+yearSequence <- function(simYears, Range, seed, keep = numeric(0)) {
   oldKind <- RNGkind()
   hadSeed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
   if (hadSeed) oldSeed <- get(".Random.seed", envir = globalenv())
@@ -264,12 +281,12 @@ yearSequence <- function(simYears, Range, seed) {
   set.seed(seed)
   
   years <- simYears
-  drawn <- !simYears %in% Range
+  drawn <- !simYears %in% c(Range, keep)
   years[drawn] <- Range[sample.int(length(Range), sum(drawn), replace = TRUE)]
   setNames(years, simYears)
 }
 
-sampleYear <- function(Range, Starting, Ending, Time, Available) {
+sampleYear <- function(Range, Starting, Ending, Time, Available, Keep = numeric(0)) {
   
   if (is.na(Ending)) {
     Ending <- Time + 1 # protect in future `if` statements
@@ -283,7 +300,7 @@ sampleYear <- function(Range, Starting, Ending, Time, Available) {
     Range <- Range[Range %in% Available]
   }
   
-  if (Time %in% Range) {
+  if (Time %in% Range || Time %in% Keep) {
     theYear <- Time
   } else {
     theYear <- Range[sample.int(length(Range), 1L)] ## `sample(Range)` samples 1:Range if length 1
